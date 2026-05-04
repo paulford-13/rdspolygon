@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Change of Terms - RDS Polygon Calculator</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Arial', sans-serif;
+            background: #f5f5f5;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: #FF8000;
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 1.8em;
+            font-weight: 600;
+            margin: 0;
+        }
+        
+        .controls {
+            padding: 30px;
+            background: #fff;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .input-group {
+            display: flex;
+            gap: 10px;
+            max-width: 600px;
+            margin: 0 auto;
+        }
+        
+        input[type="text"] {
+            flex: 1;
+            padding: 15px 20px;
+            font-size: 16px;
+            border: 2px solid #e0e0e0;
+            border-radius: 4px;
+            transition: border-color 0.3s;
+        }
+        
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #FF8000;
+        }
+        
+        button {
+            padding: 15px 40px;
+            font-size: 16px;
+            font-weight: 600;
+            background: #FF8000;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        
+        button:hover {
+            background: #E67300;
+        }
+        
+        button:active {
+            background: #CC6600;
+        }
+        
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .disclaimer {
+            max-width: 600px;
+            margin: 15px auto 0;
+            padding: 15px;
+            background: #FFF3E0;
+            border-left: 4px solid #FF8000;
+            border-radius: 4px;
+            font-size: 13px;
+            color: #666;
+            line-height: 1.5;
+        }
+        
+        #map {
+            width: 100%;
+            height: 600px;
+        }
+        
+        .info {
+            padding: 20px 30px;
+            background: #e7f3ff;
+            border-top: 3px solid #FF8000;
+            display: none;
+        }
+        
+        .info.show {
+            display: block;
+        }
+        
+        .info h3 {
+            color: #FF8000;
+            margin: 0;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        
+        .error {
+            background: #ffebee;
+            border-top-color: #d32f2f;
+        }
+        
+        .error h3 {
+            color: #d32f2f;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 20px;
+            display: none;
+        }
+        
+        .loading.show {
+            display: block;
+        }
+        
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #FF8000;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Change of Terms - RDS Polygon Calculator</h1>
+        </div>
+        
+        <div class="controls">
+            <div class="input-group">
+                <input type="text" id="postcodeInput" placeholder="Enter postcode" />
+                <button id="searchBtn">Calculate</button>
+            </div>
+            
+            <div class="disclaimer">
+                This tool will provide an approximate polygon if the partner questions how large their delivery distance will be. This tool calculates the minimum polygon size, and the true polygon may be larger based on capacity and demand.
+            </div>
+        </div>
+        
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p>Calculating polygon...</p>
+        </div>
+        
+        <div class="info" id="infoBox"></div>
+        
+        <div id="map"></div>
+    </div>
+    
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+        // OpenRouteService API key (configured)
+        const API_KEY = 'eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6ImMyYmFiY2MwYmQzZTQ1ZmU5NWYxOGFhMTVmNmRiOWM2IiwiaCI6Im11cm11cjY0In0=';
+        
+        // Initialize map
+        const map = L.map('map').setView([51.5074, -0.1278], 6); // Default: London
+        
+        // Add OpenStreetMap tiles
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        let currentPolygon = null;
+        let currentMarker = null;
+        
+        // Elements
+        const postcodeInput = document.getElementById('postcodeInput');
+        const searchBtn = document.getElementById('searchBtn');
+        const loading = document.getElementById('loading');
+        const infoBox = document.getElementById('infoBox');
+        
+        // Event listeners
+        searchBtn.addEventListener('click', handleSearch);
+        postcodeInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleSearch();
+        });
+        
+        async function handleSearch() {
+            const postcode = postcodeInput.value.trim();
+            
+            if (!postcode) {
+                showMessage('Please enter a postcode', 'error');
+                return;
+            }
+            
+            // Clear previous results
+            if (currentPolygon) map.removeLayer(currentPolygon);
+            if (currentMarker) map.removeLayer(currentMarker);
+            infoBox.classList.remove('show');
+            
+            // Show loading
+            loading.classList.add('show');
+            searchBtn.disabled = true;
+            
+            try {
+                // Step 1: Geocode the postcode using Nominatim (free, no API key)
+                const coords = await geocodePostcode(postcode);
+                
+                // Step 2: Get isochrone (9 minutes = 540 seconds, driving only)
+                const polygon = await getIsochrone(coords.lat, coords.lon, 540);
+                
+                // Step 3: Display on map
+                displayResults(coords, polygon, postcode);
+                
+                showMessage(`Polygon calculated for ${postcode}`, 'success');
+                
+            } catch (error) {
+                showMessage(`Error: ${error.message}`, 'error');
+                console.error(error);
+            } finally {
+                loading.classList.remove('show');
+                searchBtn.disabled = false;
+            }
+        }
+        
+        async function geocodePostcode(postcode) {
+            // Use Nominatim (OpenStreetMap) - completely FREE, no API key needed
+            const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(postcode)}&format=json&countrycodes=gb&limit=1`;
+            
+            const response = await fetch(url, {
+                headers: {
+                    'User-Agent': 'JustEatRDSCalculator/1.0'
+                }
+            });
+            
+            if (!response.ok) {
+                throw new Error('Failed to geocode postcode');
+            }
+            
+            const data = await response.json();
+            
+            if (!data || data.length === 0) {
+                throw new Error('Postcode not found. Please check the format.');
+            }
+            
+            return {
+                lat: parseFloat(data[0].lat),
+                lon: parseFloat(data[0].lon),
+                address: data[0].display_name
+            };
+        }
+        
+        async function getIsochrone(lat, lon, timeSeconds) {
+            // Use OpenRouteService Isochrone API - driving mode only
+            const url = 'https://api.openrouteservice.org/v2/isochrones/driving-car';
+            
+            const requestBody = {
+                locations: [[lon, lat]],
+                range: [timeSeconds],
+                range_type: 'time'
+            };
+            
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Authorization': API_KEY,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(requestBody)
+            });
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                if (response.status === 401 || response.status === 403) {
+                    throw new Error('API key issue. Please contact support.');
+                } else if (response.status === 429) {
+                    throw new Error('Rate limit exceeded. Try again in a moment.');
+                } else if (response.status === 422) {
+                    throw new Error('Invalid location data. Please try a different postcode.');
+                }
+                throw new Error(`API error: ${response.status}`);
+            }
+            
+            const data = await response.json();
+            
+            if (!data.features || data.features.length === 0) {
+                throw new Error('No polygon data returned. Location might be inaccessible.');
+            }
+            
+            return data;
+        }
+        
+        function displayResults(coords, isochroneData, postcode) {
+            // Add marker at the postcode location
+            currentMarker = L.marker([coords.lat, coords.lon])
+                .addTo(map)
+                .bindPopup(`<b>${postcode}</b><br>${coords.address || ''}`)
+                .openPopup();
+            
+            // Add the isochrone polygon in Just Eat orange
+            currentPolygon = L.geoJSON(isochroneData, {
+                style: {
+                    color: '#FF8000',
+                    weight: 3,
+                    opacity: 0.8,
+                    fillColor: '#FF8000',
+                    fillOpacity: 0.2
+                }
+            }).addTo(map);
+            
+            // Add popup to polygon
+            currentPolygon.bindPopup(`<b>9-minute delivery zone</b><br>from ${postcode}`);
+            
+            // Fit map to show the polygon
+            map.fitBounds(currentPolygon.getBounds(), { padding: [50, 50] });
+        }
+        
+        function showMessage(message, type) {
+            infoBox.innerHTML = `<h3>${message}</h3>`;
+            infoBox.className = 'info show';
+            if (type === 'error') {
+                infoBox.classList.add('error');
+            }
+        }
+        
+        // Auto-focus on postcode input when page loads
+        window.addEventListener('load', () => {
+            postcodeInput.focus();
+        });
+    </script>
+</body>
+</html>
